@@ -200,9 +200,11 @@ printDelayBtn = uibutton(fig, ... % print delay
     'Position', [RBX, 240, 75, 30]);
 printDelayBtn.ButtonPushedFcn = @(btn, evt) printDelay();
 
-direction = []; % PCA and manual
+direction = []; % PCA, manual, VTA, and NoLR
 direction.pca = [];
 direction.man = [0, 0, 1]; %
+direction.vta = [0, 0, 1]; %
+direction.nolr = [0, 0, 1]; %
 rotation = [0, 0, 1]; % [x, y, z] 
 DIRMODE = 'pca'; 
 dirBtn = uibutton(fig, ...
@@ -750,6 +752,8 @@ subjname = [];
         else
             direction.pca = [0; 0; 1];
             direction.man = [0; 0; 1];
+            direction.vta = [0; 0; 1];
+            direction.nolr = [0; 0; 1];
             DIRMODE = 'man';
             dirBtn.Text = 'Direction: Manual';
         end
@@ -1069,6 +1073,19 @@ subjname = [];
             pc1 = score(:,1); % Time series
             direction.pca = coeff(:,1); % PCA direction loadings
 
+            % PCA on AP/SI only (exclude LR component)
+            V_ap_si = [vy_t vz_t]; % (frames x 2)
+            [coeff_ap_si, ~, ~] = pca(V_ap_si, 'NumComponents', 1);
+            direction.nolr = [0; coeff_ap_si(:,1)];
+
+            % Time-averaged velocity direction (cardiac-cycle mean per voxel)
+            vta_vec = [mean(vx_t); mean(vy_t); mean(vz_t)];
+            if norm(vta_vec) > eps
+                direction.vta = vta_vec / norm(vta_vec);
+            else
+                direction.vta = direction.pca;
+            end
+
             % Perform PCA to get CSF flow direction
             V = [VX_t VY_t VZ_t]; % (frames x (voxels x 3))
             [~, score, ~] = pca(V, 'NumComponents', 1);
@@ -1161,13 +1178,13 @@ subjname = [];
                 ylabel(ax(3,2), 'Flow rate (ml/s)');
     
                 % Final touches
-                title(ax(3,2), sprintf('PC-1 dir: [%.2f  %.2f  %.2f]', direction.pca(1), direction.pca(2), direction.pca(3)));
+                title(ax(3,2), directionTitleStr());
                 legend(ax(3,2), 'Voxel PCA', 'Volume PCA', 'Through-plane flow')
             elseif strcmp(WFSHOWMODE, 'FLOW') % Just show the through-plane flow rate waveforms
                 hold(ax(3,2), 'on'); % need to reapply hold on for each axis?
                 plot(ax(3,2), flow, 'Color', 'r', 'LineWidth', 1.5);
                 ylabel(ax(3,2), 'Flow rate (ml/s)');
-                title(ax(3,2), sprintf('PC-1 dir: [%.2f  %.2f  %.2f]', direction.pca(1), direction.pca(2), direction.pca(3)));
+                title(ax(3,2), directionTitleStr());
 
                 atpf = max(flow) - min(flow);
                 legend(ax(3,2), ['TPF-amp: ' num2str(atpf)]);
@@ -1191,9 +1208,9 @@ subjname = [];
 
             % Add velocity direction as quiver
             dir_xz = direction.(DIRMODE)([1, 3]);  % vx and vz components
-            dir_xz = dir_xz / norm(direction.pca) * 10;  % scale for visibility
+            dir_xz = dir_xz / norm(direction.(DIRMODE)) * 10;  % scale for visibility
 
-            FLIPDXZ = -1; % Based on FMo, it seems like this arrow needs to be flipped?
+            FLIPDXZ = 1; % Based on FMo, it seems like this needs to be flipped? But not based on CBF, keep 1?  
             quiver(ax(2,4), z, (nz/2) - 1, FLIPDXZ*dir_xz(1), dir_xz(2), ... 
                 'Color', 'r', 'LineWidth', 1.5, 'AutoScale', 'off', 'MaxHeadSize', 1.5);
 
@@ -1382,6 +1399,12 @@ subjname = [];
         if strcmp(DIRMODE, 'pca')
             DIRMODE = 'man';
             dirBtn.Text = 'Direction: Manual';
+        elseif strcmp(DIRMODE, 'man')
+            DIRMODE = 'vta';
+            dirBtn.Text = 'Direction: VTA';
+        elseif strcmp(DIRMODE, 'vta')
+            DIRMODE = 'nolr';
+            dirBtn.Text = 'Direction: NoLR';
         else
             DIRMODE = 'pca';
             dirBtn.Text = 'Direction: PCA';
@@ -1462,6 +1485,21 @@ subjname = [];
         updateSegBtnText();
         updateDisplays();
         updateFlowPlane();
+    end
+
+    function titleStr = directionTitleStr()
+        d = direction.(DIRMODE)(:);
+        switch DIRMODE
+            case 'vta'
+                prefix = 'VTA dir';
+            case 'nolr'
+                prefix = 'NoLR dir';
+            case 'man'
+                prefix = 'Manual dir';
+            otherwise
+                prefix = 'PC-1 dir';
+        end
+        titleStr = sprintf('%s: [%.2f  %.2f  %.2f]', prefix, d(1), d(2), d(3));
     end
 
     function toggleWFSHOWMODE()
