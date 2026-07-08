@@ -9,9 +9,9 @@ function CSF_GUI
 USER = 'TV';
 TV_OUT = 'TVOUT';
 
-% USER = 'ZY';
+USER = 'ZY';
 % ZY_OUT = 'Z:\CVMRIGroup\Users\zsy001\anti-FLAIR\quant\AF2026';
-% ZY_OUT = 'ZYOUT';
+ZY_OUT = 'ZYOUT';
 
 % USER = '';
 
@@ -312,18 +312,18 @@ btnPanel = uipanel(g);
 btnPanel.Layout.Row = 3;
 btnPanel.Layout.Column = 4;
 
-btnGrid = uigridlayout(btnPanel, [8,1]);
-btnGrid.RowHeight = repmat({'1x'}, 1, 8);
-btnGrid.ColumnWidth = {'1x'};
-btnNames = {'Left FMo', 'Right FMo', '3rd Vent', 'L. Aqueduct', 'U. Aqueduct', '4th Vent', 'Spinal Canal', 'Perivasc.'};
-fileNames = {'LFMo.mat', 'RFMo.mat', 'V3.mat', 'CAL.mat', 'CAU.mat', 'V4.mat', 'SC.mat', 'pCSF.mat'};
+% btnGrid = uigridlayout(btnPanel, [8,1]);
+% btnGrid.RowHeight = repmat({'1x'}, 1, 8);
+% btnGrid.ColumnWidth = {'1x'};
+% btnNames = {'Left FMo', 'Right FMo', '3rd Vent', 'L. Aqueduct', 'U. Aqueduct', '4th Vent', 'Spinal Canal', 'Perivasc.'};
+% fileNames = {'LFMo.mat', 'RFMo.mat', 'V3.mat', 'CAL.mat', 'CAU.mat', 'V4.mat', 'SC.mat', 'pCSF.mat'};
 
 % For AF
-% btnGrid = uigridlayout(btnPanel, [6,1]);
-% btnGrid.RowHeight = repmat({'1x'}, 1, 6);
-% btnGrid.ColumnWidth = {'1x'};
-% btnNames = {'3rd Vent', 'U. Aqueduct', 'L. Aqueduct', '4th Vent', 'C2 Spinal Canal', 'C3 Spinal Canal'};
-% fileNames = {'V3.mat', 'CAU.mat', 'CAL.mat', 'V4.mat', 'SCC2.mat', 'SCC3.mat'};
+btnGrid = uigridlayout(btnPanel, [6,1]);
+btnGrid.RowHeight = repmat({'1x'}, 1, 6);
+btnGrid.ColumnWidth = {'1x'};
+btnNames = {'3rd Vent', 'U. Aqueduct', 'L. Aqueduct', '4th Vent', 'C2 Spinal Canal', 'C3 Spinal Canal'};
+fileNames = {'V3.mat', 'CAU.mat', 'CAL.mat', 'V4.mat', 'SCC2.mat', 'SCC3.mat'};
 
 btnHandles = gobjects(length(btnNames), 1);
 for k = 1:length(btnNames)
