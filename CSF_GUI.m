@@ -7,10 +7,11 @@ function CSF_GUI
 % ----------------------------SETTINGS---------------------------------- %
 
 USER = 'TV';
-TV_OUT = 'TEMP';
+TV_OUT = 'TVOUT';
 
 % USER = 'ZY';
-ZY_OUT = 'Z:\CVMRIGroup\Users\zsy001\anti-FLAIR\quant\AF2026';
+% ZY_OUT = 'Z:\CVMRIGroup\Users\zsy001\anti-FLAIR\quant\AF2026';
+% ZY_OUT = 'ZYOUT';
 
 % USER = '';
 
@@ -32,6 +33,8 @@ end
 
 AX21 = 'MAG'; % If not specified, 4D-MAG vill be placed in ax(2,1)
 % or 'T1', 'FST1', 'dist', 'VENTS'
+
+LOADDIR = LOCALVELS;
 
 % ---------------------------------------------------------------------- %
 
@@ -99,7 +102,7 @@ s_slice.Layout.Row = 2;
 s_slice.Layout.Column = ncols+1;
 
 % Link slider callbacks to update function
-addlistener(s_slice,'ValueChanged',@(src,evt) updateFcn());
+s_slice.ValueChangedFcn = @(src, evt) updateDisplays();
 
 % Keyboard arrow control
 fig.WindowKeyPressFcn = @keyControl;
@@ -190,14 +193,27 @@ manuRoiBtn = uibutton(fig, ...
     'Position', [830, 775, 55, 30]);
 manuRoiBtn.ButtonPushedFcn = @(btn, evt) runManuROI();
 
+SLICE_BTN_Y = 300;
+sliceMinusBtn = uibutton(fig, ...
+    'Text', '-', ...
+    'Position', [RBX, SLICE_BTN_Y, 35, 30], ...
+    'Tooltip', 'Previous slice');
+sliceMinusBtn.ButtonPushedFcn = @(btn, evt) stepSlice(-1);
+
+slicePlusBtn = uibutton(fig, ...
+    'Text', '+', ...
+    'Position', [RBX + 40, SLICE_BTN_Y, 35, 30], ...
+    'Tooltip', 'Next slice');
+slicePlusBtn.ButtonPushedFcn = @(btn, evt) stepSlice(1);
+
 savedBtn = uibutton(fig, ... % show saved
     'Text', 'Show Saved', ...
-    'Position', [RBX, 270, 75, 30]);
+    'Position', [RBX, 235, 75, 30]);
 savedBtn.ButtonPushedFcn = @(btn, evt) toggleSaved();
 
 printDelayBtn = uibutton(fig, ... % print delay
     'Text', 'Print Delay', ...
-    'Position', [RBX, 240, 75, 30]);
+    'Position', [RBX, 205, 75, 30]);
 printDelayBtn.ButtonPushedFcn = @(btn, evt) printDelay();
 
 direction = []; % PCA, manual, VTA, and NoLR
@@ -299,12 +315,15 @@ btnPanel.Layout.Column = 4;
 btnGrid = uigridlayout(btnPanel, [8,1]);
 btnGrid.RowHeight = repmat({'1x'}, 1, 8);
 btnGrid.ColumnWidth = {'1x'};
-
-% TEMP edit: skip LV buttons for now; add 2x CA + pCSF instead  
-% btnNames = {'Left LV', 'Right LV', 'Left FMo', 'Right FMo', '3rd Vent', 'C. Aqueduct', '4th Vent', 'Spinal Canal'};
-% fileNames = {'LLV.mat', 'RLV.mat', 'LFMo.mat', 'RFMo.mat', 'V3.mat', 'CA.mat', 'V4.mat', 'SC.mat'};
 btnNames = {'Left FMo', 'Right FMo', '3rd Vent', 'L. Aqueduct', 'U. Aqueduct', '4th Vent', 'Spinal Canal', 'Perivasc.'};
 fileNames = {'LFMo.mat', 'RFMo.mat', 'V3.mat', 'CAL.mat', 'CAU.mat', 'V4.mat', 'SC.mat', 'pCSF.mat'};
+
+% For AF
+% btnGrid = uigridlayout(btnPanel, [6,1]);
+% btnGrid.RowHeight = repmat({'1x'}, 1, 6);
+% btnGrid.ColumnWidth = {'1x'};
+% btnNames = {'3rd Vent', 'U. Aqueduct', 'L. Aqueduct', '4th Vent', 'C2 Spinal Canal', 'C3 Spinal Canal'};
+% fileNames = {'V3.mat', 'CAU.mat', 'CAL.mat', 'V4.mat', 'SCC2.mat', 'SCC3.mat'};
 
 btnHandles = gobjects(length(btnNames), 1);
 for k = 1:length(btnNames)
@@ -324,15 +343,18 @@ function keyControl(~, event)
     step = 1;
     switch event.Key
         case 'rightarrow'  % Scroll forward through slices
-            if s_slice.Value < s_slice.Limits(2)
-                s_slice.Value = s_slice.Value + step;
-                updateDisplays();
-            end
+            stepSlice(step);
         case 'leftarrow'  % Scroll backward through slices
-            if s_slice.Value > s_slice.Limits(1)
-                s_slice.Value = s_slice.Value - step;
-                updateDisplays();
-            end
+            stepSlice(-step);
+    end
+end
+
+function stepSlice(delta)
+    newVal = s_slice.Value + delta;
+    newVal = max(s_slice.Limits(1), min(s_slice.Limits(2), newVal));
+    if newVal ~= s_slice.Value
+        s_slice.Value = newVal;
+        updateDisplays();
     end
 end
 
@@ -362,8 +384,6 @@ function closeApp(~, ~)
         warning('Error during GUI close: %s', ME.message);
     end
 end
-
-addlistener(s_slice,'ValueChanged',@(src,evt) updateDisplays());
 
 data = struct();
 
