@@ -1,0 +1,7 @@
+# Keep EXPORT/ in repo but ignore all generated outputs
+EXPORT/**
+!EXPORT/.gitkeep
+
+# macOS / MATLAB autosave noise
+.DS_Store
+*.asv
