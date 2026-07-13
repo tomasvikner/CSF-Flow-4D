@@ -9,9 +9,9 @@ function CSF_GUI
 USER = 'TV';
 TV_OUT = 'TVOUT';
 
-USER = 'ZY';
+% USER = 'ZY';
 % ZY_OUT = 'Z:\CVMRIGroup\Users\zsy001\anti-FLAIR\quant\AF2026';
-ZY_OUT = 'ZYOUT';
+% ZY_OUT = 'ZYOUT';
 
 % USER = '';
 
@@ -22,7 +22,7 @@ if strcmp(USER, 'ZY')
     OUTFOLDER = ZY_OUT;
     addpath('Z:\CVMRIGroup\Users\zsy001\anti-FLAIR\quant\Freesurfer Tools')
 elseif strcmp(USER, 'TV')
-    LOCAL = true; % Note: LOCAL might fail with load mode full if not rsynced
+    LOCAL = false; % Note: LOCAL might fail with load mode full if not rsynced
     BASEPATH = '/Volumes/groups/CVMRIGroup/Users/txv016/WRAP2/niis/CURRENT/'; 
     LOCALVELS = '/Users/txv016/Documents/BRAINVELS'; % This is only used if LOCAL is true 
     OUTFOLDER = TV_OUT;
@@ -96,6 +96,11 @@ closeBtn = uibutton(fig, ...
     'Text', 'Close GUI', ...
     'Position', [15, 745, 120, 30], ...
     'ButtonPushedFcn', @(btn, evt) closeApp());
+
+exportAllBtn = uibutton(fig, ...
+    'Text', 'ExportAll', ...
+    'Position', [15, 715, 120, 30]);
+exportAllBtn.ButtonPushedFcn = @(btn, evt) exportAllAxes();
 
 s_slice = uislider(g,'Limits',[1 10],'MajorTicks',[],'Orientation','vertical');
 s_slice.Layout.Row = 2;
@@ -1400,6 +1405,47 @@ subjname = [];
         savename = input('Enter save name (e.g., CA): ', 's');
         fname = fullfile('EXPORT', sprintf('%s-%s.mat', savename, subjname));
         save(fname, 'proj2D');
+    end
+
+    function exportAllAxes()
+        if isempty(subjname)
+            uialert(fig, 'Load data first.', 'Export All');
+            return;
+        end
+
+        outDir = fullfile('EXPORT', ['AXES-' subjname]);
+        if ~exist(outDir, 'dir')
+            mkdir(outDir);
+        end
+
+        exportList = [
+            1 2; 1 3; 1 4;
+            2 1; 2 2; 2 3; 2 4;
+            3 1; 3 2; 3 3
+        ];
+
+        nExported = 0;
+        for k = 1:size(exportList, 1)
+            r = exportList(k, 1);
+            c = exportList(k, 2);
+            targetAx = ax(r, c);
+
+            if ~isgraphics(targetAx) || isempty(targetAx.Children)
+                disp(['Skipping empty ax(' num2str(r) ',' num2str(c) ')']);
+                continue;
+            end
+
+            fname = fullfile(outDir, sprintf('ax_%d_%d.png', r, c));
+            exportgraphics(targetAx, fname, 'Resolution', 300, 'BackgroundColor', 'white');
+            disp(['Exported ' fname]);
+            nExported = nExported + 1;
+        end
+
+        if nExported == 0
+            uialert(fig, 'No axes with content to export.', 'Export All');
+        else
+            uialert(fig, sprintf('Exported %d axes to %s', nExported, outDir), 'Export All');
+        end
     end
 
     function toggleLOADMODE()
