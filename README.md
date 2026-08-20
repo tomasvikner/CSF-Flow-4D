@@ -7,7 +7,7 @@ Run with:
 CSF_GUI_v2
 ```
 
-Currently mainly tested on MacOS (Windows may handle .gz files differently, etc.) 
+Currently mainly tested on MacOS (Windows may handle .gz files differently, etc.) and on Sagittal, Cartesian-GRE 4D flow scans. 
 
 vikner@wisc.edu 
 
