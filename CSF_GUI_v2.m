@@ -11,7 +11,8 @@ function CSF_GUI_v2
 % The "Load CIMA" and "Load Philips" buttons are independent of
 % USER and always available - see the CIMA/PHILIPS settings block below.
 
-RECONISORES = 0.5; % for calculating flow in extracThroughPlaneFlow_V3D (GE/TV/ZY only; CIMA/Philips hardcode 1.0 in their load functions)
+RECONISORES = 0.5; % for calculating flow rate (GE/TV/ZY only)
+% - CIMA/Philips temporary hardcode 1.0 in their load functions
 USER = 'TV';
 TV_OUT = 'TVOUT';
 
