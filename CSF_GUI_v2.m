@@ -1,11 +1,17 @@
-% 4D CSF flow analysis tool 
+% 4D CSF flow analysis tool
 
-% TODO: export all frames from current flow-proj with button press 
+% TODO: export all frames from current flow-proj with button press
 
-function CSF_GUI
+function CSF_GUI_v2
 
 % ----------------------------SETTINGS---------------------------------- %
 
+% USER governs "Load GE" button only (TV/ZY BASEPATH/processed pipeline). 
+
+% The "Load CIMA" and "Load Philips" buttons are independent of
+% USER and always available - see the CIMA/PHILIPS settings block below.
+
+RECONISORES = 0.5; % for calculating flow in extracThroughPlaneFlow_V3D (GE/TV/ZY only; CIMA/Philips hardcode 1.0 in their load functions)
 USER = 'TV';
 TV_OUT = 'TVOUT';
 
@@ -13,28 +19,52 @@ TV_OUT = 'TVOUT';
 % ZY_OUT = 'Z:\CVMRIGroup\Users\zsy001\anti-FLAIR\quant\AF2026';
 % ZY_OUT = 'ZYOUT';
 
-% USER = '';
+USER = '';
+
+LOCALVELS = ''; % default (TV/ZY only)
 
 if strcmp(USER, 'ZY')
     LOCAL = false;
-    BASEPATH = 'Z:/CVMRIGroup/Users/txv016/WRAP2/niis/CURRENT/'; % Where all subj-folders are 
-    LOCALVELS = ''; 
+    BASEPATH = 'Z:/CVMRIGroup/Users/txv016/WRAP2/niis/CURRENT/'; % Where all subj-folders are
+    LOCALVELS = '';
     OUTFOLDER = ZY_OUT;
     addpath('Z:\CVMRIGroup\Users\zsy001\anti-FLAIR\quant\Freesurfer Tools')
 elseif strcmp(USER, 'TV')
     LOCAL = false; % Note: LOCAL might fail with load mode full if not rsynced
-    BASEPATH = '/Volumes/groups/CVMRIGroup/Users/txv016/WRAP2/niis/CURRENT/'; 
-    LOCALVELS = '/Users/txv016/Documents/BRAINVELS'; % This is only used if LOCAL is true 
+    BASEPATH = '/Volumes/groups/CVMRIGroup/Users/txv016/WRAP2/niis/CURRENT/';
+    LOCALVELS = '/Users/txv016/Documents/BRAINVELS'; % This is only used if LOCAL is true
     OUTFOLDER = TV_OUT;
     addpath('/Users/txv016/Documents/MATLAB/Freesurfer Tools') % TODO: better use niftiread
 else
-    disp('*** Add USER and specify settings for loading/saving data ***')
+    OUTFOLDER = 'TEMP'; 
 end
 
-AX21 = 'MAG'; % If not specified, 4D-MAG vill be placed in ax(2,1)
+% ---- CIMA / Philips (T.G.) settings - independent of USER above,
+% always available via the "Load CIMA" / "Load Philips" buttons ----
+addpath('/Users/txv016/Documents/MATLAB/Freesurfer Tools') % MRIread/MRIwrite/MRIvol2vol - needed regardless of USER
+
+% Resample T2 onto the velocity grid (header-based, no coregistration).
+ResampleT2 = true;
+
+% Rotate all loaded volumes in-plane (first two dims) by this many
+% degrees right after loading - must be a multiple of 90. Tuned for
+% CIMA; may need adjusting for PHILIPS data.
+ROTATE4D = -90;
+FLIPX = 1; FLIPY = 1; FLIPZ = -1;
+
+AX21 = 'MAG'; % If not specified, 4D-MAG will be placed in ax(2,1)
 % or 'T1', 'FST1', 'dist', 'VENTS'
 
+% Upper display-intensity bound for the T2xVSTD panel (ax(2,3)) and its
+% coronal view, as a multiple of the 99th-percentile clip:
+% clim = [0, VSTDLIM * P99].
+VSTDLIM = 1.0;
+
 LOADDIR = LOCALVELS;
+
+% *** FOR DEBUG ***
+OUTFOLDER = 'TEMP';
+% *** FOR DEBUG ***
 
 % ---------------------------------------------------------------------- %
 
@@ -45,7 +75,8 @@ scatterHandles = [];
 delete(findall(0, 'Type', 'figure', 'Name', '4D CSF Flow Viewer'));
 
 ncols = 4;
-fig = uifigure('Name','4D CSF Flow Viewer','Position',[100 100 300*ncols 900]);
+originalFigPosition = [100 100 300*ncols 900]; % used by Reset GUI to restore window size/position
+fig = uifigure('Name','4D CSF Flow Viewer','Position',originalFigPosition);
 g = uigridlayout(fig,[3, ncols+1]);
 g.RowHeight = {'1x','1x','1x'};
 widths = repmat({sprintf('%gx', 1)}, 1, ncols);
@@ -75,9 +106,25 @@ for i = 1:2
     end
 end
 
+% T2-w (CUBE/Anti-FLAIR) toggle, positioned just left of ax(2,2)'s title
+% rather than in the settings-button column. ax(2,2) is grid-managed, so
+% force layout to resolve first and read its actual pixel Position
+% (figure-relative) rather than hand-computing grid math.
+drawnow;
+ax22Pos = ax(2,2).Position; % [left bottom width height]
+cubeBtnW = 110; cubeBtnH = 22;
+LBX1 = 15; 
+LBWIDTH = 125; 
+LBX2 = LBX1 + LBWIDTH + 10;
+cubeBtn = uibutton(fig, ...
+    'Text', 'T2-w: CUBE', ...
+    'Position', [ax22Pos(1) - cubeBtnW - 5, ax22Pos(2) + ax22Pos(4) - cubeBtnH, cubeBtnW, cubeBtnH], ...
+    'Enable', 'off');
+cubeBtn.ButtonPushedFcn = @(btn, evt) toggleCUBEAF();
+
 % Right buttons X pos and height/width
 RBX = 1120;
-RBH = 30; 
+RBH = 30;
 RBW = 55;
 SEG_RBH = RBH - 5;      % seg dropdown height
 SEG_DY  = 2*RBH - 15;    % vertical step between seg dropdowns (was 2*RBH)
@@ -85,21 +132,38 @@ SEG_DY  = 2*RBH - 15;    % vertical step between seg dropdowns (was 2*RBH)
 LOADMODE = 'MASKED';
 mvBtn = uibutton(fig, ...
     'Text', 'Load Mode: Masked', ...
-    'Position', [15, 835, 120, 30]);
+    'Position', [LBX1, 775, LBWIDTH, 30]);
 mvBtn.ButtonPushedFcn = @(btn, evt) toggleLOADMODE();
 
-uibutton(fig, 'Text','Load 4D data', ...
-    'Position',[15 865 120 30], ...
-    'ButtonPushedFcn', @(btn,event) loadData());
+uibutton(fig, 'Text','Load GE', ...
+    'Position',[LBX1 865 LBWIDTH 30], ...
+    'Tooltip', 'Load TV/ZY preprocessed data (BASEPATH/subjname/processed pipeline)', ...
+    'ButtonPushedFcn', @(btn,event) loadDataGE());
+
+uibutton(fig, 'Text','Load CIMA', ...
+    'Position',[LBX1 835 LBWIDTH 30], ...
+    'Tooltip', 'Load T.G. CIMA data (select the velocity-*/ folder containing vx/vy/vz/MAG/T2.nii)', ...
+    'ButtonPushedFcn', @(btn,event) loadDataCIMA());
+
+uibutton(fig, 'Text','Load Philips', ...
+    'Position',[LBX1 805 LBWIDTH 30], ...
+    'Tooltip', 'Load T.G. Philips data (select the velocity-*/ folder containing vx/vy/vz/MAG/T2.nii)', ...
+    'ButtonPushedFcn', @(btn,event) loadDataPhilips());
 
 closeBtn = uibutton(fig, ...
     'Text', 'Close GUI', ...
-    'Position', [15, 745, 120, 30], ...
+    'Position', [LBX1, 745, LBWIDTH, 30], ...
     'ButtonPushedFcn', @(btn, evt) closeApp());
+
+resetGuiBtn = uibutton(fig, ...
+    'Text', 'Reset GUI', ...
+    'Position', [LBX1, 715, LBWIDTH, 30], ...
+    'Tooltip', 'Resize the GUI window back to its original size/position');
+resetGuiBtn.ButtonPushedFcn = @(btn, evt) resetGuiSize();
 
 exportAllBtn = uibutton(fig, ...
     'Text', 'ExportAll', ...
-    'Position', [15, 715, 120, 30]);
+    'Position', [LBX1, 685, LBWIDTH, 30]);
 exportAllBtn.ButtonPushedFcn = @(btn, evt) exportAllAxes();
 
 s_slice = uislider(g,'Limits',[1 10],'MajorTicks',[],'Orientation','vertical');
@@ -113,11 +177,12 @@ s_slice.ValueChangedFcn = @(src, evt) updateDisplays();
 fig.WindowKeyPressFcn = @keyControl;
 
 % Initiate segmentation buttons and set y-positions
-y1 = 750; 
+y1 = 750;
 y2 = y1 - SEG_DY;
 y3 = y2 - SEG_DY;
 y4 = y3 - SEG_DY;
 y5 = y4 - SEG_DY;
+y6 = y5 - SEG_DY;
 szDropdown = uidropdown(fig, ...
     'Items', {'15', '25', '35', '45', '55', '65', '75', '85', '95', '105', '115', '125'}, ...
     'Value', '25', ...
@@ -126,7 +191,7 @@ szDropdown = uidropdown(fig, ...
 
 thrDropdown = uidropdown(fig, ...
     'Items', {'10', '20', '30', '40', '50', '60', '70'}, ...
-    'Value', '30', ... % edit to 30 % standard threshold 
+    'Value', '30', ... % edit to 30 % standard threshold
     'Position', [RBX, y2, RBW, SEG_RBH], ...
     'Tooltip', 'Set Local Threshold (%)');
 
@@ -147,6 +212,16 @@ dilateDropdown = uidropdown(fig, ...
     'Value', '0', ...
     'Position', [RBX, y5, RBW, SEG_RBH], ...
     'Tooltip', 'Segmentation mask dilation radius (0 = off)');
+
+% Horizontal edge mask: zeroes out N voxels from the left/right edges of
+% the flow plane (multiplied into the current SegVol before thresholding),
+% so voxels near the plane's left/right edges are excluded from
+% segmentation. Available to all users.
+edgeMaskDropdown = uidropdown(fig, ...
+    'Items', {'0', '5', '10', '15', '20', '25', '30'}, ...
+    'Value', '0', ...
+    'Position', [RBX, y6, RBW, SEG_RBH], ...
+    'Tooltip', 'Mask N voxels from left/right edges of flow plane (0 = off)');
 
 % Add labels for the dropdowns
 szLabel = uilabel(fig, ...
@@ -169,12 +244,17 @@ dilateLabel = uilabel(fig, ...
     'Position', [RBX, y5+SEG_RBH, 55, 20], ...
     'Text', 'Dilate');
 
+edgeMaskLabel = uilabel(fig, ...
+    'Position', [RBX, y6+SEG_RBH, 55, 20], ...
+    'Text', 'EdgeMask');
+
 thrDropdown.ValueChangedFcn = @(src, evt) updateFlowPlane();
 szDropdown.ValueChangedFcn = @(src, evt) onPatchOrThreshChange();
 thrDropdown.ValueChangedFcn = @(src, evt) onPatchOrThreshChange();
 cscDropdown.ValueChangedFcn = @(src, evt) togglePlay();
 clipDropdown.ValueChangedFcn = @(src, evt) onPatchOrThreshChange();
 dilateDropdown.ValueChangedFcn = @(src, evt) onPatchOrThreshChange();
+edgeMaskDropdown.ValueChangedFcn = @(src, evt) onPatchOrThreshChange();
 
 % Create dropdown and position it over ax(1,4)
 toggle = uidropdown(fig, ...
@@ -221,67 +301,66 @@ printDelayBtn = uibutton(fig, ... % print delay
     'Position', [RBX, 205, 75, 30]);
 printDelayBtn.ButtonPushedFcn = @(btn, evt) printDelay();
 
-direction = []; % PCA, manual, VTA, and NoLR
+direction = []; % PCA-Full, manual, and PCA-NoLR
 direction.pca = [];
 direction.man = [0, 0, 1]; %
-direction.vta = [0, 0, 1]; %
 direction.nolr = [0, 0, 1]; %
-rotation = [0, 0, 1]; % [x, y, z] 
-DIRMODE = 'pca'; 
+rotation = [0, 0, 1]; % [x, y, z]
+DIRMODE = 'nolr'; % standard: PCA-NoLR
 dirBtn = uibutton(fig, ...
-    'Text', 'Direction: PCA', ...
-    'Position', [15, 805, 120, 30]);
+    'Text', 'ArrowDir: PCA-NoLR', ...
+    'Position', [LBX1, 655, LBWIDTH, 30]);
 dirBtn.ButtonPushedFcn = @(btn, evt) toggleDIRMODE();
 
 WFSHOWMODE = 'FLOW';
 wfsBtn = uibutton(fig, ...
     'Text', 'WF-Vis: Flow only', ...
-    'Position', [15, 775, 120, 30]);
+    'Position', [LBX1, 625, LBWIDTH, 30]);
 wfsBtn.ButtonPushedFcn = @(btn, evt) toggleWFSHOWMODE();
 
-SHAPEMODE = 'ANY'; % ANY has no effect 
+SHAPEMODE = 'ANY'; % ANY has no effect
 shapeBtn = uibutton(fig, ...
     'Text', 'Shape: Any', ...
-    'Position', [140, 865, 120, 30]);
+    'Position', [LBX2, 865, LBWIDTH, 30]);
 shapeBtn.ButtonPushedFcn = @(btn, evt) toggleSHAPEMODE();
 
 LOCALCSMODE = 'FULL';
 localCsBtn = uibutton(fig, ...
     'Text', 'Local CS: Full', ...
-    'Position', [140, 835, 120, 30]);
+    'Position', [LBX2, 835, LBWIDTH, 30]);
 localCsBtn.ButtonPushedFcn = @(btn, evt) toggleLOCALCSMODE();
 
 SEGMODE = 'VxVSTD';
 segBtn = uibutton(fig, ...
     'Text', 'SegVol: T2xVSTD', ...
-    'Position', [140, 805, 120, 30]);
+    'Position', [LBX2, 805, LBWIDTH, 30]);
 segBtn.ButtonPushedFcn = @(btn, evt) toggleSEGMODE();
 
 CUBEMODE = 'CUBE';
-cubeBtn = uibutton(fig, ...
-    'Text', 'T2-w: CUBE', ...
-    'Position', [140, 775, 120, 30], ...
-    'Enable', 'off');
-cubeBtn.ButtonPushedFcn = @(btn, evt) toggleCUBEAF();
+% T2-w (CUBE/Anti-FLAIR) toggle is positioned over the plot area, just
+% left of ax(2,2)'s title, rather than in this button column - see
+% cubeBtn creation below (after ax(2,2) is created), which uses pixel
+% coordinates approximating ax(2,2)'s position in the grid (calibrated
+% for the default 1200x900 window size).
 
 autoReg3DBtn = uibutton(fig, ...
     'Text', 'AutoReg-3D', ...
-    'Position', [140, 745, 120, 30]);
+    'Position', [LBX2, 775, LBWIDTH, 30]);
 autoReg3DBtn.ButtonPushedFcn = @(btn, evt) runAutoReg3D();
 
 manuRegBtn = uibutton(fig, ...
     'Text', 'ManuReg-3D', ...
-    'Position', [140, 715, 120, 30]);
+    'Position', [LBX2, 745, LBWIDTH, 30]);
 manuRegBtn.ButtonPushedFcn = @(btn, evt) runManuReg3D();
 
 restoreT2wBtn = uibutton(fig, ...
     'Text', 'Restore T2-w', ...
-    'Position', [140, 685, 120, 30]);
+    'Position', [LBX2, 715, LBWIDTH, 30]);
 restoreT2wBtn.ButtonPushedFcn = @(btn, evt) restoreT2w();
 
 showVolBtn = uibutton(fig, ...
     'Text', 'Show Volumes', ...
-    'Position', [140, 655, 120, 30]);
+    'Position', [LBX2, 685, LBWIDTH, 30]);
 showVolBtn.ButtonPushedFcn = @(btn, evt) showOverlay2D();
 
 % X rotation
@@ -316,12 +395,6 @@ rotLabel = uilabel(fig, ...
 btnPanel = uipanel(g);
 btnPanel.Layout.Row = 3;
 btnPanel.Layout.Column = 4;
-
-% btnGrid = uigridlayout(btnPanel, [8,1]);
-% btnGrid.RowHeight = repmat({'1x'}, 1, 8);
-% btnGrid.ColumnWidth = {'1x'};
-% btnNames = {'Left FMo', 'Right FMo', '3rd Vent', 'L. Aqueduct', 'U. Aqueduct', '4th Vent', 'Spinal Canal', 'Perivasc.'};
-% fileNames = {'LFMo.mat', 'RFMo.mat', 'V3.mat', 'CAL.mat', 'CAU.mat', 'V4.mat', 'SC.mat', 'pCSF.mat'};
 
 % For AF
 btnGrid = uigridlayout(btnPanel, [6,1]);
@@ -390,6 +463,14 @@ function closeApp(~, ~)
     end
 end
 
+% Resize the GUI window back to its original size/position (does not
+% touch any loaded data or settings - purely a window-geometry reset).
+function resetGuiSize(~, ~)
+    if isvalid(fig)
+        fig.Position = originalFigPosition;
+    end
+end
+
 data = struct();
 
 isPlaying = false;
@@ -439,18 +520,30 @@ subjname = [];
     end
 
     function f = segVolField()
-        if strcmp(SEGMODE, 'ANAT')
-            f = 'CUBE';
-        else
-            f = 'VxVSTD';
+        % Field in `data` used for through-plane segmentation thresholding
+        % (see extractThroughPlaneFlow_V3D.m, which indexes data.(f)).
+        switch SEGMODE
+            case 'ANAT'
+                f = 'CUBE';        % T2 (or Anti-FLAIR, via CUBEMODE) only
+            case 'VSTD'
+                f = 'vstd';        % VSTD only (no T2 involved)
+            case 'VSTDMAG'
+                f = 'VSTDoverMAG'; % VSTD ./ clip(MAG)
+            otherwise
+                f = 'VxVSTD';      % T2 x VSTD (or AF x VSTD)
         end
     end
 
     function segLabel = segVolLabel()
-        if strcmp(SEGMODE, 'ANAT')
-            segLabel = anatTitle();
-        else
-            segLabel = vstdTitle();
+        switch SEGMODE
+            case 'ANAT'
+                segLabel = anatTitle();
+            case 'VSTD'
+                segLabel = 'VSTD';
+            case 'VSTDMAG'
+                segLabel = 'VSTD/MAG';
+            otherwise
+                segLabel = vstdTitle();
         end
     end
 
@@ -474,6 +567,37 @@ subjname = [];
             data.CUBE = data.T2CUBE;
             data.VxVSTD = data.T2xVSTD;
         end
+
+        % VSTD/MAG segmentation option - available to all users whenever
+        % MAG is loaded (falls back to plain VSTD if MAG isn't available).
+        hasMagLoaded = isfield(data, 'mag') && ~isempty(data.mag) && any(data.mag(:) ~= 0);
+        if hasMagLoaded
+            data.VSTDoverMAG = computeVstdOverMag(data.vstd, data.mag, true);
+        else
+            data.VSTDoverMAG = computeVstdOverMag(data.vstd, [], false);
+        end
+    end
+
+    function vout = computeVstdOverMag(vstdVol, magVol, hasMag)
+        % VSTD ./ MAG, with MAG clipped to a robust percentile range first
+        % so dividing by near-zero (background) or extreme outlier MAG
+        % voxels doesn't blow up the result. Falls back to plain VSTD if
+        % MAG isn't available.
+        if ~hasMag || isempty(magVol) || ~any(magVol(:) > 0)
+            vout = vstdVol;
+            return;
+        end
+        posVals = magVol(magVol > 0);
+        loClip = prctile(posVals, 2);
+        hiClip = prctile(magVol(:), 98);
+        if ~isfinite(loClip) || loClip <= 0
+            loClip = min(posVals);
+        end
+        if ~isfinite(hiClip) || hiClip <= loClip
+            hiClip = max(magVol(:));
+        end
+        magClipped = min(max(magVol, loClip), hiClip);
+        vout = vstdVol ./ magClipped;
     end
 
     function updateCubeBtnState()
@@ -508,7 +632,14 @@ subjname = [];
             refreshVolMaps();
         end
 
-        data = coregSegmodeToMag3D(fig, data, ax(2,1), ax(2,2), slice, 'T2CUBE', 'mag');
+        % Register T2 to MAG - falls back to VSTD as the target if MAG
+        % wasn't successfully loaded (e.g. some TAO datasets).
+        if isfield(data, 'hasMag') && ~data.hasMag && isfield(data, 'vstd')
+            regTarget = 'vstd';
+        else
+            regTarget = 'mag';
+        end
+        data = coregSegmodeToMag3D(fig, data, ax(2,1), ax(2,2), slice, 'T2CUBE', regTarget);
         refreshVolMaps();
         updateDisplays();
         if ~isempty(clickedX) && ~isempty(clickedY)
@@ -572,10 +703,11 @@ subjname = [];
             clip_val = str2double(clipDropdown.Value);
         end
         dilate_val = str2double(dilateDropdown.Value);
+        edge_mask_val = str2double(edgeMaskDropdown.Value);
 
         [~, ~, patch_interp, ~, ~, ~] = extractThroughPlaneFlow_V3D( ...
             data, [x, y, z], direction, patch_width, segVolField(), local_thresh, ...
-            DIRMODE, SHAPEMODE, clip_on, clip_val, dilate_val, [], LOCALCSMODE);
+            DIRMODE, SHAPEMODE, clip_on, clip_val, dilate_val, [], LOCALCSMODE, edge_mask_val);
 
         bsegManual = ManuSegROI(patch_interp);
         if isempty(bsegManual) || ~any(bsegManual(:))
@@ -611,67 +743,34 @@ subjname = [];
     end
 
 % *** LOAD DATA ***
-    function loadData()
+    function loadDataGE()
+        % Load TV/ZY preprocessed data from BASEPATH/subjname/processed
+        % (unchanged behavior from the previous single loadData() GE branch).
         basefolder = uigetdir();
         if basefolder == 0, return; end
 
-        subjectFolder = basefolder;  % Save basefolder for saving waveforms
-
-        % Extract folders for RT2 and D.mat
-        [foldername, subjname] = fileparts(subjectFolder);
-        baseparent = fileparts(foldername);
+        subjectFolder = basefolder;
+        [~, subjname] = fileparts(subjectFolder);
         fig.Name = ['4D CSF Flow Viewer | ' subjname];
-        disp(['Loading ' subjname]);
+        disp(['Loading ' subjname ' (GE)']);
 
-        % Load from server
+        SEGMODE = 'VxVSTD'; % reset to standard segmentation volume on every load
+        CUBEMODE = 'CUBE';
+
+        % uigetdir() is only used to pick the subject name; actual data
+        % lives under BASEPATH/subjname/processed (already exists on the
+        % server for GE data).
         subjectFolder = fullfile(BASEPATH, subjname, 'processed');
-
-        % Orig
-        magfile = fullfile(subjectFolder, 'MAG.nii');
-        cubefile = fullfile(subjectFolder, 'cr2mag', 'r4dT2.nii'); 
-        antiflairfile = fullfile(subjectFolder, 'cr2mag', 'r4dAF.nii');
-        dmatfile = fullfile(subjectFolder, 'matproc', 'D.mat'); 
-
-        % TEMP WRAP CA analysis 
         savefolder = fullfile(subjectFolder, OUTFOLDER);
-        if exist(savefolder, 'dir')
-            disp(['Outfolder exists: ' savefolder])
-        else
-            disp(['Outfolder does not exist: ' savefolder])
-            if exist(subjectFolder, 'dir')
-                mkdir(savefolder);
-                disp(['Outfolder created: ' savefolder])
-            else
-                disp('Subject folder missing')
-                MAKEERROR;
-            end
-        end
+        ensureSaveFolder(subjectFolder, savefolder);
 
-        if exist(savefolder, 'dir')
-            matFiles = dir(fullfile(savefolder, '*.mat'));
-            if isempty(matFiles)
-                disp('Outfolder has no .mat files')
-            else
-                disp('Outfolder .mat files:')
-                for k = 1:numel(matFiles)
-                    disp(['  ' matFiles(k).name])
-                end
-            end
-        end
-
-        if ~strcmp(LOADMODE, 'NONE')
-            if LOCAL
-                fvelsfolder = fullfile(LOCALVELS, subjname, 'fullvels');
-                rvelsfolder = fullfile(LOCALVELS, subjname, 'brainvels'); % PRE MASKED TO REDUCE LOADING SIZE  
-                disp('Loading from LOCAL brainvels folder')
-            else
-                fvelsfolder = fullfile(subjectFolder, 'fullvels');
-                rvelsfolder = fullfile(subjectFolder, 'brainvels'); % PRE MASKED TO REDUCE LOADING SIZE 
-                disp('Loading from REMOTE brainvels folder')
-            end
-        end
-
+        %% ---- load preprocessed .mat/BASEPATH pipeline data ----
         disp('---Loading structural MRIs.---')
+        magfile = fullfile(subjectFolder, 'MAG.nii');
+        cubefile = fullfile(subjectFolder, 'cr2mag', 'r4dT2.nii');
+        antiflairfile = fullfile(subjectFolder, 'cr2mag', 'r4dAF.nii');
+        dmatfile = fullfile(subjectFolder, 'matproc', 'D.mat');
+
         data.mag = readNiiVol(magfile);
         disp('Loaded 4D-Mag (MAG.nii)');
         data.T2CUBE = readNiiVol(cubefile);
@@ -698,12 +797,19 @@ subjname = [];
             data.noreg.AF = data.AF + 0;
         end
 
-        data = initRegShifts(data);
-
-        CUBEMODE = 'CUBE';
-        SEGMODE = 'VxVSTD';
-
         disp('---Loading velocities.---')
+        if ~strcmp(LOADMODE, 'NONE')
+            if LOCAL
+                fvelsfolder = fullfile(LOCALVELS, subjname, 'fullvels');
+                rvelsfolder = fullfile(LOCALVELS, subjname, 'brainvels'); % PRE MASKED TO REDUCE LOADING SIZE
+                disp('Loading from LOCAL brainvels folder')
+            else
+                fvelsfolder = fullfile(subjectFolder, 'fullvels');
+                rvelsfolder = fullfile(subjectFolder, 'brainvels'); % PRE MASKED TO REDUCE LOADING SIZE
+                disp('Loading from REMOTE brainvels folder')
+            end
+        end
+
         if strcmp(LOADMODE, 'MASKED')
             load([rvelsfolder, '/rx.mat'], 'rx');
             disp('rx velocity loaded')
@@ -717,7 +823,7 @@ subjname = [];
             data.vz = rz;
             data.roi = roi;
             data.hasVel = true;
-        elseif strcmp(LOADMODE, 'FULL') % Note these are still same format as masked velocities atm, just a mask of ones 
+        elseif strcmp(LOADMODE, 'FULL') % Note these are still same format as masked velocities atm, just a mask of ones
             load([fvelsfolder, '/rx.mat'], 'rx');
             disp('rx velocity loaded')
             load([fvelsfolder, '/ry.mat'], 'ry');
@@ -734,11 +840,11 @@ subjname = [];
             data.hasVel = false;
         end
 
-        % TEMP: adding T1-w and FS seg instead of distance for CA definition? 
+        % TEMP: adding T1-w and FS seg instead of distance for CA definition?
         aafile = fullfile(subjectFolder, 'FSproc', 'aa_nn4d.nii.gz');
         t1file = fullfile(subjectFolder, 'FSproc', 'T1_nn4d.nii.gz');
-        if strcmp(LOADMODE, 'NONE') % No need to load T1-w and FS output 
-            aafile = ''; t1file = ''; 
+        if strcmp(LOADMODE, 'NONE') % No need to load T1-w and FS output
+            aafile = ''; t1file = '';
         end
         try
             if ~isempty(t1file) && ~isempty(findNiiPath(t1file))
@@ -777,10 +883,9 @@ subjname = [];
         else
             direction.pca = [0; 0; 1];
             direction.man = [0; 0; 1];
-            direction.vta = [0; 0; 1];
             direction.nolr = [0; 0; 1];
             DIRMODE = 'man';
-            dirBtn.Text = 'Direction: Manual';
+            dirBtn.Text = 'ArrowDir: Manual';
         end
 
         vstdfile = fullfile(subjectFolder, 'VSTD.nii.gz');
@@ -789,8 +894,262 @@ subjname = [];
             return;
         end
         VSTD = readNiiVol(vstdfile);
-        data.vstd = imrotate(VSTD, -90);
+        % data.vstd = imrotate(VSTD, -90);
+        data.vstd = flip(VSTD, 2); % Why does
 
+        data = initRegShifts(data);
+        data.RECONISORES = RECONISORES;
+
+        finishLoadData();
+    end
+
+    function loadDataCIMA()
+        % Load T.G. CIMA data: user selects the velocity-*/ folder
+        % directly - it contains vx/vy/vz/MAG/T2 NIfTI files with no
+        % further subfolders.
+        basefolder = uigetdir();
+        if basefolder == 0, return; end
+
+        [~, subjname] = fileparts(basefolder);
+        fig.Name = ['4D CSF Flow Viewer | ' subjname];
+        disp(['Loading ' subjname ' (CIMA)']);
+
+        SEGMODE = 'VxVSTD';
+        CUBEMODE = 'CUBE';
+
+        % Unlike GE, CIMA data has no pre-existing 'processed' folder -
+        % create it (mirroring the GE layout) so results can be saved
+        % under basefolder/processed/OUTFOLDER.
+        subjectFolder = fullfile(basefolder, 'processed');
+        if ~isfolder(subjectFolder)
+            mkdir(subjectFolder);
+            disp(['Created processed folder: ' subjectFolder])
+        end
+        savefolder = fullfile(subjectFolder, OUTFOLDER);
+        ensureSaveFolder(subjectFolder, savefolder);
+
+        data.hasAF = false; % No anti-FLAIR for T.G. data
+
+        [vlr_path, vap_path, vsi_path, mag_path, t2_path, ok, errMsg] = resolveFolderPaths(basefolder);
+        if ~ok
+            uialert(fig, errMsg, 'Load error');
+            return;
+        end
+
+        % T.G. CIMA velocity data is XYTZ not XYZT.
+        FLIPTZ = true;
+        ok = loadTaoVolumes(vlr_path, vap_path, vsi_path, mag_path, t2_path, FLIPTZ);
+        if ~ok, return; end
+
+        data = initRegShifts(data);
+        data.RECONISORES = 1.0; % NOTE: this needs to be handled better 
+
+        finishLoadData();
+    end
+
+    function loadDataPhilips()
+        % Load T.G. PHILIPS data: same layout as CIMA - user selects
+        % the velocity-*/ folder directly, which contains vx/vy/vz/MAG/T2
+        % NIfTI files with no further subfolders.
+        basefolder = uigetdir();
+        if basefolder == 0, return; end
+
+        [~, subjname] = fileparts(basefolder);
+        fig.Name = ['4D CSF Flow Viewer | ' subjname];
+        disp(['Loading ' subjname ' (Philips)']);
+
+        SEGMODE = 'VxVSTD';
+        CUBEMODE = 'CUBE';
+
+        % Unlike GE, PHILIPS data has no pre-existing 'processed' folder -
+        % create it (mirroring the GE layout) so results can be saved
+        % under basefolder/processed/OUTFOLDER.
+        subjectFolder = fullfile(basefolder, 'processed');
+        if ~isfolder(subjectFolder)
+            mkdir(subjectFolder);
+            disp(['Created processed folder: ' subjectFolder])
+        end
+        savefolder = fullfile(subjectFolder, OUTFOLDER);
+        ensureSaveFolder(subjectFolder, savefolder);
+
+        data.hasAF = false; % No anti-FLAIR for T.G. data
+
+        [vlr_path, vap_path, vsi_path, mag_path, t2_path, ok, errMsg] = resolveFolderPaths(basefolder);
+        if ~ok
+            uialert(fig, errMsg, 'Load error');
+            return;
+        end
+
+        % PHILIPS may not need the XYTZ->XYZT flip that CIMA needs (untested).
+        FLIPTZ = false;
+        ok = loadTaoVolumes(vlr_path, vap_path, vsi_path, mag_path, t2_path, FLIPTZ);
+        if ~ok, return; end
+
+        data = initRegShifts(data);
+        data.RECONISORES = 1.0; % NOTE: this needs to be handled better 
+
+        finishLoadData();
+    end
+
+    function ok = loadTaoVolumes(vlr_path, vap_path, vsi_path, mag_path, t2_path, flipTZ)
+        % Shared T.G. (CIMA/Philips) NIfTI loading: velocities, MAG,
+        % VSTD (always computed, not cached to disk), ROI/imap
+        % linearization, and T2 - identical for both data layouts once
+        % the file paths are resolved by the caller.
+        ok = true;
+
+        disp('---Loading velocities.---')
+        vx4d = double(MRIread(vlr_path).vol) * FLIPX; disp('VLR (vx) loaded');
+        vy4d = double(MRIread(vap_path).vol) * FLIPY; disp('VAP (vy) loaded');
+        vz4d = double(MRIread(vsi_path).vol) * FLIPZ; disp('VSI (vz) loaded');
+
+        % T.G. velocity data (CIMA at least) is XYTZ not XYZT
+        if flipTZ
+            vx4d = permute(vx4d, [1 2 4 3]);
+            vy4d = permute(vy4d, [1 2 4 3]);
+            vz4d = permute(vz4d, [1 2 4 3]);
+        end
+
+        if ROTATE4D ~= 0
+            disp(['Rotating velocities by ' num2str(ROTATE4D) ' degrees...'])
+            vx4d = rot90(vx4d, ROTATE4D/90);
+            vy4d = rot90(vy4d, ROTATE4D/90);
+            vz4d = rot90(vz4d, ROTATE4D/90);
+        end
+
+        [nx, ny, nz, nt] = size(vx4d); %#ok<ASGLU>
+        data.hasVel = true;
+
+        % maxFrame must match the actual number of cardiac phases in
+        % this data (T.G. data may have a different count than the
+        % 20 hardcoded above).
+        maxFrame = nt;
+        disp(['maxFrame set to ' num2str(nt) ' (from velocity 4th dimension)']);
+
+        % --- MAG: 4D flow magnitude, on the same grid as the velocities
+        %     (same acquisition, so no resampling needed - unlike T2). ---
+        if isfile(mag_path)
+            magVol = double(MRIread(mag_path).vol);
+            if ndims(magVol) == 4
+                if flipTZ
+                    magVol = permute(magVol, [1 2 4 3]);
+                end
+                magVol = magVol(:,:,:,1); % magnitude is typically time-averaged/single-frame
+            end
+            if ROTATE4D ~= 0
+                magVol = rot90(magVol, ROTATE4D/90);
+            end
+            if isequal(size(magVol), [nx ny nz])
+                data.mag = magVol;
+                data.hasMag = true;
+                disp('Loaded 4D flow magnitude (MAG)');
+            else
+                warning(['MAG dims ' mat2str(size(magVol)) ' do not match velocity dims ' ...
+                    mat2str([nx ny nz]) '; ignoring MAG.']);
+                data.mag = zeros(nx, ny, nz);
+                data.hasMag = false;
+            end
+        else
+            disp('MAG not found; AutoReg-3D target and ax(2,1) will fall back to VSTD.');
+            data.mag = zeros(nx, ny, nz);
+            data.hasMag = false;
+        end
+
+        % --- VSTD: always computed fresh (no disk cache for CIMA/Philips -
+        %     unlike loadDataGE, which loads a precomputed VSTD.nii.gz). ---
+        disp('Computing VSTD (voxelwise velocity-magnitude std across frames)...')
+        vmag = sqrt(vx4d.^2 + vy4d.^2 + vz4d.^2);
+        data.vstd = std(vmag, 0, 4);
+        clear vmag
+
+        % --- ROI = nonzero-variance voxels; linearize vx/vy/vz.
+        %     NOTE: unlike loadDataGE, imap is NOT flipped along dim 2
+        %     here. That flip compensates for a mismatch between roi.mat
+        %     and rx/ry/rz.mat specific to the TV/ZY preprocessing
+        %     pipeline; TAO's roi/vstd and vx/vy/vz are all derived
+        %     directly from the same raw arrays with no such mismatch, so
+        %     flipping would misalign clicks. ---
+        data.roi = data.vstd > 0;
+        data.groi = data.roi > 0;
+        data.ginds = find(data.groi(:));
+        data.imap = zeros(size(data.groi));
+        data.imap(data.ginds) = 1:numel(data.ginds);
+        disp(sprintf('ROI (VSTD>0): %d / %d voxels (%.1f%%)', ...
+            nnz(data.roi), numel(data.roi), 100*nnz(data.roi)/numel(data.roi)));
+
+        vx_lin = reshape(vx4d, nx*ny*nz, nt); clear vx4d
+        vy_lin = reshape(vy4d, nx*ny*nz, nt); clear vy4d
+        vz_lin = reshape(vz4d, nx*ny*nz, nt); clear vz4d
+        data.vx = vx_lin(data.ginds, :); clear vx_lin
+        data.vy = vy_lin(data.ginds, :); clear vy_lin
+        data.vz = vz_lin(data.ginds, :); clear vz_lin
+
+        % --- T2 ---
+        disp('---Loading structural T2.---')
+        data.hasT2 = false;
+        if isfile(t2_path)
+            t2Mri = MRIread(t2_path);
+            disp('Loaded T2');
+            if ResampleT2
+                disp('Resampling T2 onto velocity grid (FreeSurfer MRIvol2vol, no coreg)...')
+                data.T2CUBE = resampleT2ToVelocityGrid(t2Mri, vlr_path, flipTZ);
+                disp('T2 resampled successfully');
+                if ROTATE4D ~= 0
+                    disp(['Rotating resampled T2 by ' num2str(ROTATE4D) ' degrees...'])
+                    data.T2CUBE = rot90(data.T2CUBE, ROTATE4D/90);
+                end
+            else
+                data.T2CUBE = double(t2Mri.vol(:,:,:,1));
+                if ~isequal(size(data.T2CUBE), [nx ny nz])
+                    warning(['T2 dims ' mat2str(size(data.T2CUBE)) ' do not match velocity dims ' ...
+                        mat2str([nx ny nz]) '. Set ResampleT2 = true to align them.']);
+                end
+            end
+            data.hasT2 = true;
+        else
+            warning('T2 not found; using zeros.');
+            data.T2CUBE = zeros(nx, ny, nz);
+        end
+        data.noreg.T2 = data.T2CUBE + 0;
+
+        % No T1/FreeSurfer segmentation or D.mat geodesic distance for T.G. data
+        data.T1 = zeros(size(data.vstd));
+        data.aa = zeros(size(data.vstd));
+        data.dist = zeros(size(data.vstd));
+    end
+
+    function ensureSaveFolder(subjFolder, saveFolder)
+        % Ensure saveFolder (OUTFOLDER) exists under subjFolder, creating
+        % it if needed, and list any .mat files already in it. Shared by
+        % all three load functions.
+        if exist(saveFolder, 'dir')
+            disp(['Outfolder exists: ' saveFolder])
+        else
+            disp(['Outfolder does not exist: ' saveFolder])
+            if exist(subjFolder, 'dir')
+                mkdir(saveFolder);
+                disp(['Outfolder created: ' saveFolder])
+            else
+                disp('Subject folder missing')
+            end
+        end
+
+        if exist(saveFolder, 'dir')
+            matFiles = dir(fullfile(saveFolder, '*.mat'));
+            if isempty(matFiles)
+                disp('Outfolder has no .mat files')
+            else
+                disp('Outfolder .mat files:')
+                for k = 1:numel(matFiles)
+                    disp(['  ' matFiles(k).name])
+                end
+            end
+        end
+    end
+
+    function finishLoadData()
+        % Shared tail for all three load functions: called once data.*
+        % and data.RECONISORES have been populated by the caller.
         refreshVolMaps();
         updateCubeBtnState();
         updateSegBtnText();
@@ -799,13 +1158,15 @@ subjname = [];
         data.VENTS = ismember(data.aa, [14 15 4 5 44 45]);
         disp(['AX21: ' AX21])
         if strcmp(AX21, 'T1')
-            data.ax21 = data.T1; 
-        elseif  strcmp(AX21, 'FST1')
-            data.ax21 = data.T1 + ( data.VENTS * 0.5 * max(data.T1(:)) ); % TEMP 
+            data.ax21 = data.T1;
+        elseif strcmp(AX21, 'FST1')
+            data.ax21 = data.T1 + ( data.VENTS * 0.5 * max(data.T1(:)) ); % TEMP
         elseif strcmp(AX21, 'VENTS')
-            data.ax21 = data.VENTS; 
+            data.ax21 = data.VENTS;
         elseif strcmp(AX21, 'DIST')
-            data.ax21 = data.dist; % CSF geodesic distance (spinal-to-cranial) 
+            data.ax21 = data.dist; % CSF geodesic distance (spinal-to-cranial)
+        elseif isfield(data, 'hasMag') && ~data.hasMag
+            data.ax21 = data.vstd; % CIMA/Philips fallback: MAG not available, show VSTD instead
         else
             data.ax21 = data.mag;
         end
@@ -816,8 +1177,6 @@ subjname = [];
 
         currentFrame = 1; % Start at first frame
 
-        % TEMP: taking from updateDisplays to here
-        % clickableAxes = [ax(1,1), ax(1,2), ax(1,3), ax(2,1), ax(2,2), ax(2,3), ax(1,3)];
         clickableAxes = [ax(1,2), ax(1,3), ax(2,1), ax(2,2), ax(2,3), ax(1,3)];
         linkaxes([ax(2,1), ax(2,2), ax(2,3)], 'xy');
 
@@ -827,7 +1186,6 @@ subjname = [];
         disp('LoadData complete.')
 
         toggleSaved();
-
     end
 
     function updateDisplays()
@@ -852,7 +1210,7 @@ subjname = [];
         else
             axis(ax(2,1), 'image');
         end
-        title(ax(2,1), AX21); 
+        title(ax(2,1), AX21);
 
         prevLim = axis(ax(2,2));  % Save zoom state
         cla(ax(2,2));
@@ -862,14 +1220,14 @@ subjname = [];
         else
             axis(ax(2,2), 'image');
         end
-        title(ax(2,2), anatTitleWithShift()); 
+        title(ax(2,2), anatTitleWithShift());
 
         prevLim = axis(ax(2,3));  % Save zoom state
         cla(ax(2,3));
-        vstdSl = squeeze(data.VxVSTD(:,:,slice))';
-        vstdClip = prctile(data.VxVSTD(:), 99);
+        vstdSl = squeeze(data.vstd(:,:,slice))';
+        vstdClip = prctile(data.vstd(:), 99);
         if isempty(vstdClip) || ~isfinite(vstdClip) || vstdClip <= 0
-            vstdClip = max(data.VxVSTD(:), [], 'omitnan');
+            vstdClip = max(data.vstd(:), [], 'omitnan');
         end
         if isempty(vstdClip) || ~isfinite(vstdClip) || vstdClip <= 0
             vstdClip = 1;
@@ -886,11 +1244,9 @@ subjname = [];
         if ~isempty(clickedX) && ~isempty(clickedY)
             updateWaveformsFromCoords(clickedX, clickedY, slice);
         end
-        title(ax(2,3), vstdTitle());
-        clim(ax(2,3), [0, 0.5 * vstdClip]);
+        title(ax(2,3), 'VSTD');
+        clim(ax(2,3), [0, VSTDLIM * vstdClip]);
 
-        % TEMP: move to load function 
-        % clickableAxes = [ax(1,1), ax(1,2), ax(1,3), ax(2,1), ax(2,2), ax(2,3), ax(1,3)];
         for k = 1:numel(clickableAxes) %#ok<*FXUP>
             axx = clickableAxes(k);
             axx.PickableParts = 'all';
@@ -996,13 +1352,13 @@ subjname = [];
         WF.coords.z = z;
         WF.dist = data.dist(x, y, z);
         WF.patch = data.patch;
-        WF.bseg = data.bseg; 
+        WF.bseg = data.bseg;
         WF.size = str2num(szDropdown.Value); %#ok<*ST2NM>
         WF.thr = str2num(thrDropdown.Value);
         WF.dilate = str2double(dilateDropdown.Value);
 
         save(fullfile(savefolder, filename), 'WF');
-        
+
         disp(['Saved waveforms to ', fullfile(savefolder, filename)]);
     end
 
@@ -1073,7 +1429,7 @@ subjname = [];
                 return;
             end
 
-            % Voxel (in current coordinate) waveforms 
+            % Voxel (in current coordinate) waveforms
             vx_t = squeeze(data.vx(ind, :))';
             vy_t = squeeze(data.vy(ind, :))';
             vz_t = squeeze(data.vz(ind, :))';
@@ -1103,14 +1459,6 @@ subjname = [];
             [coeff_ap_si, ~, ~] = pca(V_ap_si, 'NumComponents', 1);
             direction.nolr = [0; coeff_ap_si(:,1)];
 
-            % Time-averaged velocity direction (cardiac-cycle mean per voxel)
-            vta_vec = [mean(vx_t); mean(vy_t); mean(vz_t)];
-            if norm(vta_vec) > eps
-                direction.vta = vta_vec / norm(vta_vec);
-            else
-                direction.vta = direction.pca;
-            end
-
             % Perform PCA to get CSF flow direction
             V = [VX_t VY_t VZ_t]; % (frames x (voxels x 3))
             [~, score, ~] = pca(V, 'NumComponents', 1);
@@ -1129,10 +1477,11 @@ subjname = [];
             clip_val = str2double(clipDropdown.Value);
         end
         dilate_val = str2double(dilateDropdown.Value);
+        edge_mask_val = str2double(edgeMaskDropdown.Value);
 
-        % *** SPECIFY SEG/DIR/SHAPE MODES IN TOP OF GUI *** 
-        [flow, cube_patch, patch, bseg, ~, proj2D] = ... 
-            extractThroughPlaneFlow_V3D(data, [x, y, z], direction, patch_width, segVolField(), local_thresh, DIRMODE, SHAPEMODE, clip_on, clip_val, dilate_val, bsegManual, LOCALCSMODE);
+        % *** SPECIFY SEG/DIR/SHAPE MODES IN TOP OF GUI ***
+        [flow, cube_patch, patch, bseg, ~, proj2D] = ...
+            extractThroughPlaneFlow_V3D(data, [x, y, z], direction, patch_width, segVolField(), local_thresh, DIRMODE, SHAPEMODE, clip_on, clip_val, dilate_val, bsegManual, LOCALCSMODE, edge_mask_val);
 
         data.patch = patch;
         data.bseg = bseg;
@@ -1191,17 +1540,17 @@ subjname = [];
             if strcmp(WFSHOWMODE, 'ALL')
                 yyaxis(ax(3,2), 'left');
                 hold(ax(3,2), 'on');
-    
-                plot(ax(3,2), zscore(pc1), 'c--', 'LineWidth', 1.5); %#ok<*UNRCH> % voxel PCA 
-                plot(ax(3,2), zscore(PC1), 'b-', 'LineWidth', 1.5); %#ok<*UNRCH> % volume PCA 
+
+                plot(ax(3,2), zscore(pc1), 'c--', 'LineWidth', 1.5); %#ok<*UNRCH> % voxel PCA
+                plot(ax(3,2), zscore(PC1), 'b-', 'LineWidth', 1.5); %#ok<*UNRCH> % volume PCA
                 ylabel(ax(3,2), 'PCA vel. (z-score)');
-    
+
                 % Right Y-axis: Flow through plane
                 yyaxis(ax(3,2), 'right');
                 hold(ax(3,2), 'on'); % need to reapply hold on for each axis?
                 plot(ax(3,2), flow, 'Color', 'r', 'LineWidth', 1.5);
                 ylabel(ax(3,2), 'Flow rate (ml/s)');
-    
+
                 % Final touches
                 title(ax(3,2), directionTitleStr());
                 legend(ax(3,2), 'Voxel PCA', 'Volume PCA', 'Through-plane flow')
@@ -1212,7 +1561,7 @@ subjname = [];
                 title(ax(3,2), directionTitleStr());
 
                 atpf = max(flow) - min(flow);
-                legend(ax(3,2), ['TPF-amp: ' num2str(atpf)]);
+                legend(ax(3,2), ['Flow amp.: ' num2str(atpf)]);
             end
 
             % Plot coronal view in ax(2,4)
@@ -1235,8 +1584,8 @@ subjname = [];
             dir_xz = direction.(DIRMODE)([1, 3]);  % vx and vz components
             dir_xz = dir_xz / norm(direction.(DIRMODE)) * 10;  % scale for visibility
 
-            FLIPDXZ = 1; % Based on FMo, it seems like this needs to be flipped? But not based on CBF, keep 1?  
-            quiver(ax(2,4), z, (nz/2) - 1, FLIPDXZ*dir_xz(1), dir_xz(2), ... 
+            FLIPDXZ = 1; % Based on FMo, it seems like this needs to be flipped? But not based on CBF, keep 1?
+            quiver(ax(2,4), z, (nz/2) - 1, FLIPDXZ*dir_xz(1), dir_xz(2), ...
                 'Color', 'r', 'LineWidth', 1.5, 'AutoScale', 'off', 'MaxHeadSize', 1.5);
 
             hold(ax(2,4), 'off');
@@ -1248,14 +1597,13 @@ subjname = [];
 
     end
 
-    % TEMP: Voxel/Volume PCA or flow rate for propagation delay? 
+    % TEMP: Voxel/Volume PCA or flow rate for propagation delay?
     function printDelay()
         d = dir(fullfile(savefolder, '*.mat'));
         nwf = numel(d);
         sc = [];
-        try 
+        try
             load(fullfile(savefolder, 'SC.mat'), 'WF');
-            % sc = WF.pc1;
             sc = WF.flow';
             sc = zscore(sc);
         catch
@@ -1267,8 +1615,7 @@ subjname = [];
 
             if contains(d(i).name, 'LV')
                 wf = WF.PC1;
-            else 
-                % wf = WF.pc1;
+            else
                 wf = WF.flow';
             end
             if ~isempty(sc)
@@ -1276,17 +1623,14 @@ subjname = [];
                     wf = -wf;
                 end
             end
-            
-            % wf = smoothdata(wf);
-            % wf = zscore(wf);
 
-            maxlag = 5; % 5 frames ~ 250 ms 
+            maxlag = 5; % 5 frames ~ 250 ms
             [rmax, mlag] = waveformCoupling_V3D(sc', wf', maxlag);
             disp(['ROI: ' d(i).name ' | rmax: ' num2str(rmax) ' | mlag: ' num2str(mlag)])
         end
     end
 
-    % TODO this clears correctly? not a toggle, just a show?  
+    % TODO this clears correctly? not a toggle, just a show?
     function toggleSaved()
         d = dir(fullfile(savefolder, '*.mat'));
         cla(ax(3,3), 'reset');
@@ -1312,11 +1656,10 @@ subjname = [];
             if contains(d(i).name, 'LV')
                 wf = WF.PC1;
             else
-                % wf = WF.pc1;
                 wf = WF.flow';
             end
 
-            % TEMP: Flip sign if negatively correlated with SC? 
+            % TEMP: Flip sign if negatively correlated with SC?
             if ~isempty(sc)
                 if corr(sc, wf) < 0
                     wf = -wf;
@@ -1326,7 +1669,6 @@ subjname = [];
             % Plot and store handle
             hold(ax(3,3), 'on');
 
-            % wf = smoothdata(wf);
             x = 1:numel(wf);
             xq = linspace(1, 20, 100);
             wf = interp1(x,wf,xq, "pchip");
@@ -1397,7 +1739,7 @@ subjname = [];
         proj2D.tvel = data.proj2D;
         proj2D.patch = data.patch;
         proj2D.bseg = data.bseg;
-        proj2D.flow = data.flow'; 
+        proj2D.flow = data.flow';
         proj2D.pc1 = data.pc1;
         if ~exist('EXPORT', 'dir')
             mkdir('EXPORT');
@@ -1449,6 +1791,9 @@ subjname = [];
     end
 
     function toggleLOADMODE()
+        % Note: LOADMODE only affects "Load GE" (see loadDataGE()). It has
+        % no effect on "Load CIMA"/"Load Philips" - those always load
+        % full-volume raw NIfTI data and compute their own ROI.
         if strcmp(LOADMODE, 'MASKED')
             LOADMODE = 'FULL';
             mvBtn.Text = 'Load Mode: Full';
@@ -1462,18 +1807,16 @@ subjname = [];
     end
 
     function toggleDIRMODE()
-        if strcmp(DIRMODE, 'pca')
-            DIRMODE = 'man';
-            dirBtn.Text = 'Direction: Manual';
-        elseif strcmp(DIRMODE, 'man')
-            DIRMODE = 'vta';
-            dirBtn.Text = 'Direction: VTA';
-        elseif strcmp(DIRMODE, 'vta')
-            DIRMODE = 'nolr';
-            dirBtn.Text = 'Direction: NoLR';
-        else
+        % Cycle: PCA-NoLR (standard) -> PCA-Full -> Manual -> PCA-NoLR
+        if strcmp(DIRMODE, 'nolr')
             DIRMODE = 'pca';
-            dirBtn.Text = 'Direction: PCA';
+            dirBtn.Text = 'ArrowDir: PCA-Full';
+        elseif strcmp(DIRMODE, 'pca')
+            DIRMODE = 'man';
+            dirBtn.Text = 'ArrowDir: Manual';
+        else
+            DIRMODE = 'nolr';
+            dirBtn.Text = 'ArrowDir: PCA-NoLR';
         end
 
         % Update flow-plane and waveforms if a point is selected
@@ -1521,10 +1864,18 @@ subjname = [];
     end
 
     function toggleSEGMODE()
-        if strcmp(SEGMODE, 'VxVSTD')
-            SEGMODE = 'ANAT';
-        else
-            SEGMODE = 'VxVSTD';
+        % Cycle through segmentation modes: T2xVSTD -> T2 -> VSTD -> VSTD/MAG -> T2xVSTD
+        % Available to all users (TV/ZY/TAO); VSTD and VSTD/MAG work for
+        % any user that has data.vstd and data.mag loaded.
+        switch SEGMODE
+            case 'VxVSTD'
+                SEGMODE = 'ANAT';
+            case 'ANAT'
+                SEGMODE = 'VSTD';
+            case 'VSTD'
+                SEGMODE = 'VSTDMAG';
+            otherwise
+                SEGMODE = 'VxVSTD';
         end
         updateSegBtnText();
         if ~isempty(fieldnames(data))
@@ -1556,14 +1907,12 @@ subjname = [];
     function titleStr = directionTitleStr()
         d = direction.(DIRMODE)(:);
         switch DIRMODE
-            case 'vta'
-                prefix = 'VTA dir';
             case 'nolr'
-                prefix = 'NoLR dir';
+                prefix = 'PCA-NoLR dir';
             case 'man'
                 prefix = 'Manual dir';
             otherwise
-                prefix = 'PC-1 dir';
+                prefix = 'PCA-Full dir';
         end
         titleStr = sprintf('%s: [%.2f  %.2f  %.2f]', prefix, d(1), d(2), d(3));
     end

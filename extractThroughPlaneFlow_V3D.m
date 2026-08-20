@@ -1,9 +1,12 @@
 % 
-function [flow, cube_patch, patch_interp, bseg_interp, projV_interp, proj2D] ... 
-    = extractThroughPlaneFlow_V3D(data, center, direction, patch_width, SEGMODE, thresh, DIRMODE, SHAPE, CLIPON, CLIPVAL, DILATE, bsegManual, LOCALCS)
+function [flow, cube_patch, patch_interp, bseg_interp, projV_interp, proj2D] ...
+    = extractThroughPlaneFlow_V3D(data, center, direction, patch_width, SEGMODE, thresh, DIRMODE, SHAPE, CLIPON, CLIPVAL, DILATE, bsegManual, LOCALCS, EDGEMASK)
     % Extracts through-plane flow using 2x interpolated patch and velocities
     % Fully vectorized version for velocity extraction and projection
 
+    if nargin < 14 || isempty(EDGEMASK)
+        EDGEMASK = 0;
+    end
     if nargin < 13 || isempty(LOCALCS)
         LOCALCS = 'FULL';
     end
@@ -18,6 +21,19 @@ function [flow, cube_patch, patch_interp, bseg_interp, projV_interp, proj2D] ...
     end
     if nargin < 9 || isempty(CLIPON)
         CLIPON = true;
+    end
+
+    % RECONISORES (reconstruction isotropic resolution) isn't a function
+    % argument - it's set as a top-level setting in CSF_GUI.m/CSF_GUI_ForTao.m
+    % and propagated here via data.RECONISORES (set in loadData()), since a
+    % function has no access to its caller's workspace. Fall back to 1.0
+    % with a warning if a caller forgot to set it.
+    if isfield(data, 'RECONISORES') && ~isempty(data.RECONISORES)
+        RECONISORES = data.RECONISORES;
+    else
+        RECONISORES = 1.0;
+        warning('extractThroughPlaneFlow_V3D:NoRECONISORES', ...
+            'data.RECONISORES not set - defaulting to 1.0. Set RECONISORES in loadData() (CSF_GUI.m/CSF_GUI_ForTao.m).');
     end
 
     % Ensure column vectors
@@ -79,6 +95,25 @@ function [flow, cube_patch, patch_interp, bseg_interp, projV_interp, proj2D] ...
     if CLIPON
         clip_val = prctile(patch_interp(:), CLIPVAL);
         patch_interp(patch_interp > clip_val) = clip_val;
+    end
+
+    % Horizontal edge mask: zero out EDGEMASK voxels (in original,
+    % pre-interpolation units) from the left and right edges of the
+    % interpolated flow plane as it's actually displayed - i.e. multiply
+    % the current SegVol patch by a mask that's 0 near those edges, 1
+    % elsewhere - before thresholding/segmentation. patch_interp is 2x the
+    % original patch_width resolution, so EDGEMASK voxels = 2*EDGEMASK
+    % rows/cols. NOTE: the GUI displays this patch transposed
+    % (imagesc(..., flip(patch', 1)) in updateWaveformsFromCoords/
+    % showPatchPanels), so patch_interp's ROWS become the displayed
+    % left-right (horizontal) axis - mask rows, not columns, here.
+    if EDGEMASK > 0
+        nRows = size(patch_interp, 1);
+        maskRows = min(round(2 * EDGEMASK), floor((nRows - 1) / 2));
+        if maskRows > 0
+            patch_interp(1:maskRows, :) = 0;
+            patch_interp(end-maskRows+1:end, :) = 0;
+        end
     end
 
     if ~isempty(bsegManual)
@@ -168,7 +203,12 @@ function [flow, cube_patch, patch_interp, bseg_interp, projV_interp, proj2D] ...
     [yy, xx] = find(bseg_interp);
     lin_mask_idx = sub2ind([ny2, nx2], yy, xx);
     projV_masked = projV_vec(lin_mask_idx, :);
-    flow = sum(projV_masked, 1, 'omitnan') * 0.0625 * 1e-03; % mm3/s to ml/s 
+    flow = sum(projV_masked, 1, 'omitnan') * ((RECONISORES/2)^2) * 1e-03; % mm3/s to ml/s 
+
+    % Keep these comments here on validation of masking/linidx
+    % pvm2 = projV_interp.*bseg_interp;
+    % pvm2rs = reshape(pvm2, 30*30, 20);
+    % flow2 = sum(pvm2rs, 1) * 0.0625 * 1e-03; % OK, same as flow 
 
     % Return struct of velocity fields
     proj2D = struct();
